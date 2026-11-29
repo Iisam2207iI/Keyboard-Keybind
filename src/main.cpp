@@ -130,6 +130,12 @@ static std::string bindText(Mod* mod, std::string const& key) {
     return out;
 }
 
+static void setBinds(Mod* mod, std::string const& key, std::vector<Keybind> binds) {
+    if (auto setting = cast::typeinfo_pointer_cast<KeybindSettingV3>(mod->getSetting(key))) {
+        setting->setValue(std::move(binds));
+    }
+}
+
 static void fitLabel(Label* label, float baseScale, float maxWidth) {
     label->setScale(baseScale);
     float w = label->getContentSize().width * baseScale;
@@ -174,7 +180,7 @@ protected:
         if (key != KEY_Backspace) {
             binds.push_back(Keybind(key, KeyboardModifier::None));
         }
-        e.mod->setSettingValue<std::vector<Keybind>>(e.key, binds);
+        setBinds(e.mod, e.key, binds);
         this->refresh(i);
         setStatus(binds.empty() ? fmt::format("Cleared: {}", e.title)
                                 : fmt::format("Saved: {} = {}", e.title, binds[0].toString()));
@@ -184,7 +190,7 @@ protected:
         if (i >= m_entries.size()) return;
         g_capture = nullptr;
         auto& e = m_entries[i];
-        e.mod->setSettingValue<std::vector<Keybind>>(e.key, std::vector<Keybind>{});
+        setBinds(e.mod, e.key, {});
         this->refresh(i);
         setStatus(fmt::format("Cleared: {}", e.title));
     }
