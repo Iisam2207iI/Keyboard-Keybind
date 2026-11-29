@@ -41,6 +41,8 @@ static int g_touchBtn = 0; // 1 = keyboard button, 2 = list button
 class KBPopup;
 static KBPopup* g_popup = nullptr;
 
+static std::function<void()> g_kbChanged; // the open list refreshes its keyboard button
+
 static void applyButtons();
 static void openList();
 
@@ -97,8 +99,18 @@ static enumKeyCodes keyForChar(char c) {
     }
 }
 
+static void setKeyboard(bool on);
+
 static void handleKey(enumKeyCodes key) {
     if (key == KEY_None) return;
+    // Enter (the check mark of the phone keyboard) closes the keyboard
+    if (key == KEY_Enter) {
+        bool capturing = static_cast<bool>(g_capture);
+        g_capture = nullptr;
+        if (!capturing) tapKey(key);
+        setKeyboard(false);
+        return;
+    }
     if (g_capture) {
         auto cb = std::move(g_capture);
         g_capture = nullptr;
@@ -119,6 +131,7 @@ static void setKeyboard(bool on) {
         view->setIMEKeyboardState(on);
     }
     applyButtons();
+    if (g_kbChanged) g_kbChanged();
 }
 
 // ---------------------------------------------------------------------------
@@ -178,6 +191,7 @@ protected:
 
     ~KBPopup() {
         g_capture = nullptr;
+        g_kbChanged = nullptr;
         if (g_popup == this) g_popup = nullptr;
     }
 
@@ -281,28 +295,54 @@ protected:
 
         constexpr float GAP = 8.f;
         constexpr float ARROW = 30.f;
+        constexpr float MAXTAB = 105.f; // longer names are made smaller
         float left = -W / 2.f + (m_tabStart > 0 ? ARROW + GAP : 0.f);
-        float right = W / 2.f - ARROW - GAP; // room for the right arrow
 
+        auto makeSprite = [&](std::string const& name, bool selected) {
+            auto tex = selected ? "GJ_button_01.png" : "GJ_button_04.png";
+            auto spr = ButtonSprite::create(name.c_str(), "goldFont.fnt", tex, 0.5f);
+            float w = spr->getContentSize().width;
+            if (w > MAXTAB) {
+                spr = ButtonSprite::create(name.c_str(), "goldFont.fnt", tex, 0.5f * MAXTAB / w);
+            }
+            return spr;
+        };
+
+        // which tabs fit in the row (the right arrow always keeps its room, except
+        // when every remaining tab fits)
+        std::vector<ButtonSprite*> sprites;
+        float used = 0.f;
         size_t end = m_tabStart;
-        float x = left;
         for (size_t k = m_tabStart; k < names.size(); k++) {
-            auto const& name = names[k];
-            bool selected = name == "All" ? m_tab.empty() : name == m_tab;
-            auto spr = ButtonSprite::create(name.c_str(), "goldFont.fnt",
-                                            selected ? "GJ_button_01.png" : "GJ_button_04.png", 0.5f);
+            bool selected = names[k] == "All" ? m_tab.empty() : names[k] == m_tab;
+            auto spr = makeSprite(names[k], selected);
             float w = spr->getContentSize().width;
             bool last = k + 1 == names.size();
-            // the last tab may use the room of the right arrow
-            if (x + w > (last ? W / 2.f : right) && k > m_tabStart) break;
-            auto btn = Button::createWithNode(spr, [this, name](Button*) {
+            float limit = (last ? W / 2.f : W / 2.f - ARROW - GAP) - left;
+            float need = used + w + (sprites.empty() ? 0.f : GAP);
+            if (need > limit && !sprites.empty()) break;
+            sprites.push_back(spr);
+            used = need;
+            end = k + 1;
+        }
+        // spread the tabs over the whole row so no empty space is left
+        bool rightArrow = end < names.size();
+        float rowEnd = rightArrow ? W / 2.f - ARROW - GAP : W / 2.f;
+        float free = (rowEnd - left) - used;
+        float gap = GAP;
+        if (sprites.size() > 1) gap += free / static_cast<float>(sprites.size() - 1);
+        float x = sprites.size() > 1 ? left : left + free / 2.f;
+        for (size_t n = 0; n < sprites.size(); n++) {
+            size_t k = m_tabStart + n;
+            std::string name = names[k];
+            auto btn = Button::createWithNode(sprites[n], [this, name](Button*) {
                 this->selectTab(name == "All" ? std::string() : name);
             });
             btn->setScaleMultiplier(1.04f); // small press effect: it must not cover the next tab
+            float w = sprites[n]->getContentSize().width;
             btn->setPosition({x + w / 2.f, 0.f});
             m_tabNode->addChild(btn);
-            x += w + GAP;
-            end = k + 1;
+            x += w + gap;
         }
 
         if (m_tabStart > 0) {
@@ -439,6 +479,11 @@ protected:
         resetBtn->setScaleMultiplier(1.04f);
         m_mainLayer->addChildAtPosition(resetBtn, Anchor::Bottom, ccp(158.f, 24.f));
         this->buildKbButton();
+        g_kbChanged = [self = WeakRef<KBPopup>(this)] {
+            queueInMainThread([self] {
+                if (auto popup = self.lock()) popup->buildKbButton();
+            });
+        };
 
         this->buildTabs();
         this->buildRows();
@@ -446,6 +491,10 @@ protected:
     }
 
 public:
+    void closeList() {
+        this->onClose(nullptr);
+    }
+
     static KBPopup* create() {
         auto ret = new KBPopup();
         if (ret->init()) {
@@ -458,7 +507,11 @@ public:
 };
 
 static void openList() {
-    if (g_popup) return;
+    if (g_popup) {
+        // tapping the button again closes the list
+        g_popup->closeList();
+        return;
+    }
     if (auto popup = KBPopup::create()) {
         g_popup = popup;
         popup->show();
