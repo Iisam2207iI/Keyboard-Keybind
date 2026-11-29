@@ -9,7 +9,11 @@
 	"version": "v1.0.0",
 	"developer": "GDMilkyReal",
 	"description": "Use your phone's on-screen keyboard to trigger the keybinds of every mod, and change all of those keybinds from one single place.",
-	"tags": ["utility", "interface", "universal"],
+	"tags": [
+		"utility",
+		"interface",
+		"universal"
+	],
 	"resources": {
 		"sprites": [
 			"resources/kbd-button.png",
@@ -29,29 +33,17 @@
 			"description": "Hides the floating buttons while you are playing a level or in the editor. You can still use the keyboard if it was already open.",
 			"default": false
 		},
-		"button-x": {
-			"type": "float",
-			"name": "Button X Position (%)",
-			"default": 94,
-			"min": 0,
-			"max": 100,
-			"control": {"slider": true, "input": true}
-		},
-		"button-y": {
-			"type": "float",
-			"name": "Button Y Position (%)",
-			"default": 30,
-			"min": 0,
-			"max": 100,
-			"control": {"slider": true, "input": true}
-		},
 		"button-size": {
 			"type": "float",
 			"name": "Button Size",
 			"default": 34,
 			"min": 20,
 			"max": 80,
-			"control": {"slider": true, "input": true}
+			"control": {
+				"slider": true,
+				"input": true
+			},
+			"description": "Size of the floating buttons."
 		},
 		"button-opacity": {
 			"type": "float",
@@ -59,13 +51,18 @@
 			"default": 60,
 			"min": 10,
 			"max": 100,
-			"control": {"slider": true, "input": true}
+			"control": {
+				"slider": true,
+				"input": true
+			}
 		},
 		"open-list-key": {
 			"type": "keybind",
 			"name": "Open Keybind List",
 			"description": "Opens the list with the keybinds of all mods (you can also bind this to a key of the phone keyboard).",
-			"default": ["Alt+K"],
+			"default": [
+				"Alt+K"
+			],
 			"category": "universal"
 		}
 	}
