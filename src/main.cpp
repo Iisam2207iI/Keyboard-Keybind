@@ -39,7 +39,7 @@ static int g_touchId = -1;
 static int g_touchBtn = 0; // 1 = keyboard button, 2 = list button
 
 class KBPopup;
-static WeakRef<KBPopup> g_popupRef;
+static WeakRef<Popup> g_popupRef; // (KBPopup is not complete yet here)
 
 static std::function<void()> g_kbChanged; // the open list refreshes its keyboard button
 
@@ -257,8 +257,8 @@ protected:
             "Reset keybinds",
             fmt::format("Reset {} to their default?", what),
             "Cancel", "Reset",
-            [self = Ref<KBPopup>(this)](FLAlertLayer*, bool btn2) {
-                if (btn2) self->resetScope();
+            [self = Ref<Popup>(this)](FLAlertLayer*, bool btn2) {
+                if (btn2) static_cast<KBPopup*>(self.data())->resetScope();
             }
         );
     }
@@ -267,9 +267,10 @@ protected:
         g_capture = nullptr;
         m_tab = std::move(tab);
         // the tab button that was tapped is rebuilt, so do it a moment later
-        queueInMainThread([self = Ref<KBPopup>(this)] {
-            self->buildTabs();
-            self->buildRows();
+        queueInMainThread([self = Ref<Popup>(this)] {
+            auto popup = static_cast<KBPopup*>(self.data());
+            popup->buildTabs();
+            popup->buildRows();
         });
     }
 
@@ -277,7 +278,7 @@ protected:
         g_capture = nullptr;
         if (d < 0 && m_page > 0) m_page--;
         else if (d > 0) m_page++;
-        queueInMainThread([self = Ref<KBPopup>(this)] { self->buildTabs(); });
+        queueInMainThread([self = Ref<Popup>(this)] { static_cast<KBPopup*>(self.data())->buildTabs(); });
     }
 
     // One tab: a bar of the wanted width with the mod name in it.
@@ -377,7 +378,7 @@ protected:
         auto btn = Button::createWithNode(spr, [this](Button*) {
             g_capture = nullptr;
             setKeyboard(!g_kbOn);
-            queueInMainThread([self = Ref<KBPopup>(this)] { self->buildKbButton(); });
+            queueInMainThread([self = Ref<Popup>(this)] { static_cast<KBPopup*>(self.data())->buildKbButton(); });
         });
         btn->setScaleMultiplier(1.04f);
         m_kbNode = btn;
@@ -485,9 +486,9 @@ protected:
         resetBtn->setScaleMultiplier(1.04f);
         m_mainLayer->addChildAtPosition(resetBtn, Anchor::Bottom, ccp(158.f, 24.f));
         this->buildKbButton();
-        g_kbChanged = [self = WeakRef<KBPopup>(this)] {
+        g_kbChanged = [self = WeakRef<Popup>(this)] {
             queueInMainThread([self] {
-                if (auto popup = self.lock()) popup->buildKbButton();
+                if (auto popup = self.lock()) static_cast<KBPopup*>(popup.data())->buildKbButton();
             });
         };
 
@@ -516,12 +517,12 @@ static void openList() {
     if (auto open = g_popupRef.lock()) {
         if (open->getParent()) {
             // tapping the button again closes the list
-            open->closeList();
+            static_cast<KBPopup*>(open.data())->closeList();
             return;
         }
     }
     if (auto popup = KBPopup::create()) {
-        g_popupRef = WeakRef<KBPopup>(popup);
+        g_popupRef = WeakRef<Popup>(popup);
         popup->show();
     }
 }
