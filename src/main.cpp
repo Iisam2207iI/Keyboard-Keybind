@@ -39,7 +39,7 @@ static int g_touchId = -1;
 static int g_touchBtn = 0; // 1 = keyboard button, 2 = list button
 
 class KBPopup;
-static KBPopup* g_popup = nullptr;
+static WeakRef<KBPopup> g_popupRef;
 
 static std::function<void()> g_kbChanged; // the open list refreshes its keyboard button
 
@@ -183,7 +183,7 @@ protected:
     ScrollLayer* m_scroll = nullptr;
     CCNode* m_tabNode = nullptr;
     CCNode* m_kbNode = nullptr;
-    size_t m_tabStart = 0;
+    size_t m_page = 0;
 
     static constexpr float W = 390.f;
     static constexpr float H = 178.f;
@@ -192,7 +192,6 @@ protected:
     ~KBPopup() {
         g_capture = nullptr;
         g_kbChanged = nullptr;
-        if (g_popup == this) g_popup = nullptr;
     }
 
     void setStatus(std::string const& text) {
@@ -276,12 +275,30 @@ protected:
 
     void tabStep(int d) {
         g_capture = nullptr;
-        if (d < 0 && m_tabStart > 0) m_tabStart--;
-        else if (d > 0) m_tabStart++;
+        if (d < 0 && m_page > 0) m_page--;
+        else if (d > 0) m_page++;
         queueInMainThread([self = Ref<KBPopup>(this)] { self->buildTabs(); });
     }
 
-    // The tabs are shown a few at a time, the arrows at both ends show the others.
+    // One tab: a bar of the wanted width with the mod name in it.
+    Button* makeTab(std::string const& name, float width, bool selected) {
+        constexpr float TH = 26.f;
+        auto bar = NineSlice::create("square02b_001.png");
+        bar->setContentSize({width, TH});
+        bar->setColor(selected ? ccColor3B{60, 200, 70} : ccColor3B{70, 72, 84});
+        auto label = Label::create(name, "goldFont.fnt");
+        fitLabel(label, 0.45f, width - 12.f);
+        label->setPosition({width / 2.f, TH / 2.f});
+        bar->addChild(label);
+        auto btn = Button::createWithNode(bar, [this, name](Button*) {
+            this->selectTab(name == "All" ? std::string() : name);
+        });
+        btn->setScaleMultiplier(1.03f);
+        return btn;
+    }
+
+    // The tabs are shown a page at a time (as many as fit, stretched to fill the
+    // whole row); the arrows at both ends go to the previous / next page.
     void buildTabs() {
         m_tabNode->removeAllChildren();
 
@@ -291,61 +308,50 @@ protected:
         }
         std::sort(names.begin(), names.end());
         names.insert(names.begin(), "All");
-        if (m_tabStart >= names.size()) m_tabStart = names.size() - 1;
 
         constexpr float GAP = 8.f;
         constexpr float ARROW = 30.f;
-        constexpr float MAXTAB = 105.f; // longer names are made smaller
-        float left = -W / 2.f + (m_tabStart > 0 ? ARROW + GAP : 0.f);
+        constexpr float MAXTAB = 130.f;
+        float rowW = W - 2.f * (ARROW + GAP); // room between the two arrows
 
-        auto makeSprite = [&](std::string const& name, bool selected) {
-            auto tex = selected ? "GJ_button_01.png" : "GJ_button_04.png";
-            auto spr = ButtonSprite::create(name.c_str(), "goldFont.fnt", tex, 0.5f);
-            float w = spr->getContentSize().width;
-            if (w > MAXTAB) {
-                spr = ButtonSprite::create(name.c_str(), "goldFont.fnt", tex, 0.5f * MAXTAB / w);
-            }
-            return spr;
-        };
-
-        // which tabs fit in the row (the right arrow always keeps its room, except
-        // when every remaining tab fits)
-        std::vector<ButtonSprite*> sprites;
-        float used = 0.f;
-        size_t end = m_tabStart;
-        for (size_t k = m_tabStart; k < names.size(); k++) {
-            bool selected = names[k] == "All" ? m_tab.empty() : names[k] == m_tab;
-            auto spr = makeSprite(names[k], selected);
-            float w = spr->getContentSize().width;
-            bool last = k + 1 == names.size();
-            float limit = (last ? W / 2.f : W / 2.f - ARROW - GAP) - left;
-            float need = used + w + (sprites.empty() ? 0.f : GAP);
-            if (need > limit && !sprites.empty()) break;
-            sprites.push_back(spr);
-            used = need;
-            end = k + 1;
+        // natural width of every tab
+        std::vector<float> natural;
+        for (auto const& n : names) {
+            auto probe = Label::create(n, "goldFont.fnt");
+            natural.push_back(std::clamp(probe->getContentSize().width * 0.45f + 18.f, 44.f, MAXTAB));
         }
-        // spread the tabs over the whole row so no empty space is left
-        bool rightArrow = end < names.size();
-        float rowEnd = rightArrow ? W / 2.f - ARROW - GAP : W / 2.f;
-        float free = (rowEnd - left) - used;
-        float gap = GAP;
-        if (sprites.size() > 1) gap += free / static_cast<float>(sprites.size() - 1);
-        float x = sprites.size() > 1 ? left : left + free / 2.f;
-        for (size_t n = 0; n < sprites.size(); n++) {
-            size_t k = m_tabStart + n;
-            std::string name = names[k];
-            auto btn = Button::createWithNode(sprites[n], [this, name](Button*) {
-                this->selectTab(name == "All" ? std::string() : name);
-            });
-            btn->setScaleMultiplier(1.04f); // small press effect: it must not cover the next tab
-            float w = sprites[n]->getContentSize().width;
+        // split into pages
+        std::vector<std::pair<size_t, size_t>> pages; // [first, end)
+        for (size_t k = 0; k < names.size();) {
+            size_t first = k;
+            float used = 0.f;
+            while (k < names.size()) {
+                float need = used + natural[k] + (k > first ? GAP : 0.f);
+                if (need > rowW && k > first) break;
+                used = need;
+                k++;
+            }
+            pages.push_back({first, k});
+        }
+        if (m_page >= pages.size()) m_page = pages.size() - 1;
+        auto [first, end] = pages[m_page];
+
+        // stretch the tabs of this page over the whole row
+        float sum = 0.f;
+        for (size_t k = first; k < end; k++) sum += natural[k];
+        size_t n = end - first;
+        float extra = (rowW - sum - GAP * static_cast<float>(n - 1)) / static_cast<float>(n);
+        float x = -rowW / 2.f;
+        for (size_t k = first; k < end; k++) {
+            float w = std::min(natural[k] + std::max(0.f, extra), rowW);
+            bool selected = names[k] == "All" ? m_tab.empty() : names[k] == m_tab;
+            auto btn = makeTab(names[k], w, selected);
             btn->setPosition({x + w / 2.f, 0.f});
             m_tabNode->addChild(btn);
-            x += w + gap;
+            x += w + GAP;
         }
 
-        if (m_tabStart > 0) {
+        if (m_page > 0) {
             auto l = Button::createWithNode(
                 ButtonSprite::create("<", "goldFont.fnt", "GJ_button_06.png", 0.5f),
                 [this](Button*) { this->tabStep(-1); });
@@ -353,7 +359,7 @@ protected:
             l->setPosition({-W / 2.f + ARROW / 2.f, 0.f});
             m_tabNode->addChild(l);
         }
-        if (end < names.size()) {
+        if (m_page + 1 < pages.size()) {
             auto r = Button::createWithNode(
                 ButtonSprite::create(">", "goldFont.fnt", "GJ_button_06.png", 0.5f),
                 [this](Button*) { this->tabStep(1); });
@@ -507,13 +513,15 @@ public:
 };
 
 static void openList() {
-    if (g_popup) {
-        // tapping the button again closes the list
-        g_popup->closeList();
-        return;
+    if (auto open = g_popupRef.lock()) {
+        if (open->getParent()) {
+            // tapping the button again closes the list
+            open->closeList();
+            return;
+        }
     }
     if (auto popup = KBPopup::create()) {
-        g_popup = popup;
+        g_popupRef = WeakRef<KBPopup>(popup);
         popup->show();
     }
 }
