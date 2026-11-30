@@ -665,6 +665,13 @@ class $modify(KKScheduler, CCScheduler) {
 
 // touches on the floating buttons must not reach the game
 class $modify(KKTouchDispatcher, CCTouchDispatcher) {
+    // Run after the hooks of the other mods: menus of other mods (Eclipse, ZCB Live,
+    // ...) take their touches first, so a tap on their menu never reaches the
+    // button of this mod that is hidden behind it.
+    static void onModify(auto& self) {
+        (void)self.setHookPriority("cocos2d::CCTouchDispatcher::touches", Priority::Late);
+    }
+
     void touches(CCSet* set, CCEvent* event, unsigned int type) {
         // type: 0 = began, 1 = moved, 2 = ended, 3 = cancelled
         if (set && g_listBtn && g_listBtn->isVisible()) {
