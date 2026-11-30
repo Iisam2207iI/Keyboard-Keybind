@@ -641,7 +641,7 @@ protected:
             e.value->setColor({255, 220, 90});
             e.value->setAnchorPoint({0.f, 0.5f});
             e.value->setPosition({168.f, y});
-            fitLabel(e.value, 0.38f, 68.f);
+            fitLabel(e.value, 0.38f, 62.f);
             content->addChild(e.value);
 
             auto editBtn = Button::createWithNode(
@@ -655,17 +655,17 @@ protected:
                 [this, i](Button*) { this->toggleOverlay(i); }
             );
             overlayBtn->setScaleMultiplier(1.04f);
-            overlayBtn->setPosition({270.f, y});
+            overlayBtn->setPosition({260.f, y});
             content->addChild(overlayBtn);
 
-            editBtn->setPosition({324.f, y});
+            editBtn->setPosition({328.f, y});
             content->addChild(editBtn);
 
             auto clearBtn = Button::createWithNode(
                 ButtonSprite::create("X", "goldFont.fnt", "GJ_button_06.png", 0.6f),
                 [this, i](Button*) { this->clearKey(i); }
             );
-            clearBtn->setPosition({366.f, y});
+            clearBtn->setPosition({369.f, y});
             content->addChild(clearBtn);
         }
         m_scroll->scrollToTop();
@@ -890,25 +890,23 @@ class $modify(KKScheduler, CCScheduler) {
     }
 };
 
-// touches on the floating buttons must not reach the game
-class $modify(KKTouchDispatcher, CCTouchDispatcher) {
-    // Run after the hooks of the other mods: menus of other mods (Eclipse, ZCB Live,
-    // ...) take their touches first, so a tap on their menu never reaches the
-    // button of this mod that is hidden behind it.
+// Overlay buttons are in front of everything, also of the menus of other mods:
+// they get the touches FIRST (the main button below gets them last).
+class $modify(KKTouchOverlays, CCTouchDispatcher) {
     static void onModify(auto& self) {
-        (void)self.setHookPriority("cocos2d::CCTouchDispatcher::touches", Priority::Late);
+        (void)self.setHookPriority("cocos2d::CCTouchDispatcher::touches", Priority::First);
     }
 
     void touches(CCSet* set, CCEvent* event, unsigned int type) {
         // type: 0 = began, 1 = moved, 2 = ended, 3 = cancelled
-        if (set && ((g_listBtn && g_listBtn->isVisible()) || !g_ovs.empty())) {
+        if (set && (!g_ovs.empty() || g_ovTouchId != -1)) {
             std::vector<CCTouch*> consumed;
             for (CCSetIterator it = set->begin(); it != set->end(); ++it) {
                 auto touch = static_cast<CCTouch*>(*it);
                 if (!touch) continue;
 
                 // overlay buttons: drag to move, tap to press the keybind
-                if (type == 0 && g_ovTouchId == -1 && g_touchId == -1) {
+                if (type == 0 && g_ovTouchId == -1 ) {
                     int oi = overlayAt(touch);
                     if (oi >= 0) {
                         g_ovTouchId = touch->getID();
@@ -945,6 +943,35 @@ class $modify(KKTouchDispatcher, CCTouchDispatcher) {
                     }
                     continue;
                 }
+
+            }
+            for (auto touch : consumed) {
+                set->removeObject(touch);
+            }
+            if (!consumed.empty() && set->count() == 0) {
+                return;
+            }
+        }
+        CCTouchDispatcher::touches(set, event, type);
+    }
+};
+
+// touches on the floating buttons must not reach the game
+class $modify(KKTouchDispatcher, CCTouchDispatcher) {
+    // Run after the hooks of the other mods: menus of other mods (Eclipse, ZCB Live,
+    // ...) take their touches first, so a tap on their menu never reaches the
+    // button of this mod that is hidden behind it.
+    static void onModify(auto& self) {
+        (void)self.setHookPriority("cocos2d::CCTouchDispatcher::touches", Priority::Late);
+    }
+
+    void touches(CCSet* set, CCEvent* event, unsigned int type) {
+        // type: 0 = began, 1 = moved, 2 = ended, 3 = cancelled
+        if (set && g_listBtn && g_listBtn->isVisible()) {
+            std::vector<CCTouch*> consumed;
+            for (CCSetIterator it = set->begin(); it != set->end(); ++it) {
+                auto touch = static_cast<CCTouch*>(*it);
+                if (!touch) continue;
 
                 if (type == 0) {
                     if (g_touchId == -1) {
