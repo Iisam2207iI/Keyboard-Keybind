@@ -191,6 +191,7 @@ struct OverlayNode {
 static constexpr float OV_SIZE = 40.f;
 static std::vector<OverlayNode> g_ovs;
 static bool g_ovLoaded = false;
+static bool g_ovHidden = false; // all overlays hidden at once
 static int g_ovTouchId = -1;
 static int g_ovIndex = -1;
 static bool g_ovDragging = false;
@@ -260,7 +261,7 @@ static void createOverlay(OverlayDef const& def) {
 static void refreshOverlays() {
     auto mod = Mod::get();
     bool show = mod->getSettingValue<bool>("show-button") &&
-                !(g_inLevel && mod->getSettingValue<bool>("hide-in-level"));
+                !(g_inLevel && mod->getSettingValue<bool>("hide-in-level")) && !g_ovHidden;
     auto win = CCDirector::sharedDirector()->getWinSize();
     float size = static_cast<float>(mod->getSettingValue<double>("button-size"));
     float scale = size / OV_SIZE;
@@ -284,6 +285,7 @@ static void refreshOverlays() {
 static void loadOverlays() {
     if (g_ovLoaded) return;
     g_ovLoaded = true;
+    g_ovHidden = Mod::get()->getSavedValue<bool>("overlays-hidden", false);
     auto data = Mod::get()->getSavedValue<std::string>("overlays");
     size_t pos = 0;
     while (pos < data.size()) {
@@ -376,6 +378,7 @@ protected:
     ScrollLayer* m_scroll = nullptr;
     CCNode* m_tabNode = nullptr;
     CCNode* m_kbNode = nullptr;
+    CCNode* m_ovNode = nullptr;
     size_t m_page = 0;
 
     static constexpr float W = 390.f;
@@ -597,7 +600,23 @@ protected:
         });
         btn->setScaleMultiplier(1.04f);
         m_kbNode = btn;
-        m_mainLayer->addChildAtPosition(btn, Anchor::Bottom, ccp(-148.f, 24.f));
+        m_mainLayer->addChildAtPosition(btn, Anchor::Bottom, ccp(-168.f, 24.f));
+    }
+
+    // button that hides/shows every overlay at once
+    void buildOvButton() {
+        if (m_ovNode) m_ovNode->removeFromParent();
+        auto spr = ButtonSprite::create(g_ovHidden ? "Overlays: OFF" : "Overlays: ON", "goldFont.fnt",
+                                        g_ovHidden ? "GJ_button_06.png" : "GJ_button_01.png", 0.5f);
+        auto btn = Button::createWithNode(spr, [this](Button*) {
+            g_ovHidden = !g_ovHidden;
+            Mod::get()->setSavedValue<bool>("overlays-hidden", g_ovHidden);
+            refreshOverlays();
+            queueInMainThread([self = Ref<Popup>(this)] { static_cast<KBPopup*>(self.data())->buildOvButton(); });
+        });
+        btn->setScaleMultiplier(1.04f);
+        m_ovNode = btn;
+        m_mainLayer->addChildAtPosition(btn, Anchor::Bottom, ccp(-52.f, 24.f));
     }
 
     void buildRows() {
@@ -702,15 +721,16 @@ protected:
 
         // bottom row: keyboard button, hint, reset
         m_status = Label::create("Tap Edit, then press a key", "bigFont.fnt");
-        fitLabel(m_status, 0.32f, 175.f);
-        m_mainLayer->addChildAtPosition(m_status, Anchor::Bottom, ccp(8.f, 24.f));
+        fitLabel(m_status, 0.28f, 90.f);
+        m_mainLayer->addChildAtPosition(m_status, Anchor::Bottom, ccp(62.f, 24.f));
 
         auto resetBtn = Button::createWithNode(
             ButtonSprite::create("Reset All", "goldFont.fnt", "GJ_button_06.png", 0.5f),
             [this](Button*) { this->askReset(); });
         resetBtn->setScaleMultiplier(1.04f);
-        m_mainLayer->addChildAtPosition(resetBtn, Anchor::Bottom, ccp(158.f, 24.f));
+        m_mainLayer->addChildAtPosition(resetBtn, Anchor::Bottom, ccp(168.f, 24.f));
         this->buildKbButton();
+        this->buildOvButton();
         g_kbChanged = [self = WeakRef<Popup>(this)] {
             queueInMainThread([self] {
                 if (auto popup = self.lock()) static_cast<KBPopup*>(popup.data())->buildKbButton();
