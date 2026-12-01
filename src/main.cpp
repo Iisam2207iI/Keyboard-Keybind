@@ -200,8 +200,8 @@ static bool g_ovHidden = false; // all overlays hidden at once
 static int g_ovTouchId = -1;
 static int g_ovIndex = -1;
 static bool g_ovDragging = false;
-static bool g_ovCancelled = false; // moved too early with "hold to move": neither tap nor move
-static std::chrono::steady_clock::time_point g_ovBegin;
+static bool g_ovCancelled = false; // swiped while dragging is off: neither tap nor move
+static bool g_ovDragOn = true;     // overlays can be dragged
 static CCPoint g_ovDragStart;
 static CCPoint g_ovPosStart;
 
@@ -224,6 +224,7 @@ static void saveOverlays() {
                std::to_string(o.def.y) + "\n";
     }
     Mod::get()->setSavedValue<std::string>("overlays", out);
+    (void)Mod::get()->saveData(); // keep the position even if the game is killed
 }
 
 static void setOverlayText(OverlayNode& o, std::string const& text) {
@@ -293,6 +294,7 @@ static void loadOverlays() {
     if (g_ovLoaded) return;
     g_ovLoaded = true;
     g_ovHidden = Mod::get()->getSavedValue<bool>("overlays-hidden", false);
+    g_ovDragOn = Mod::get()->getSavedValue<bool>("overlays-drag", true);
     auto data = Mod::get()->getSavedValue<std::string>("overlays");
     size_t pos = 0;
     while (pos < data.size()) {
@@ -386,6 +388,7 @@ protected:
     CCNode* m_tabNode = nullptr;
     CCNode* m_kbNode = nullptr;
     CCNode* m_ovNode = nullptr;
+    CCNode* m_dragNode = nullptr;
     size_t m_page = 0;
 
     static constexpr float W = 390.f;
@@ -618,12 +621,29 @@ protected:
         auto btn = Button::createWithNode(spr, [this](Button*) {
             g_ovHidden = !g_ovHidden;
             Mod::get()->setSavedValue<bool>("overlays-hidden", g_ovHidden);
+            (void)Mod::get()->saveData();
             refreshOverlays();
             queueInMainThread([self = Ref<Popup>(this)] { static_cast<KBPopup*>(self.data())->buildOvButton(); });
         });
         btn->setScaleMultiplier(1.04f);
         m_ovNode = btn;
         m_mainLayer->addChildAtPosition(btn, Anchor::Bottom, ccp(-52.f, 24.f));
+    }
+
+    // button that allows/forbids dragging the overlays
+    void buildDragButton() {
+        if (m_dragNode) m_dragNode->removeFromParent();
+        auto spr = ButtonSprite::create(g_ovDragOn ? "Drag: ON" : "Drag: OFF", "goldFont.fnt",
+                                        g_ovDragOn ? "GJ_button_01.png" : "GJ_button_06.png", 0.5f);
+        auto btn = Button::createWithNode(spr, [this](Button*) {
+            g_ovDragOn = !g_ovDragOn;
+            Mod::get()->setSavedValue<bool>("overlays-drag", g_ovDragOn);
+            (void)Mod::get()->saveData();
+            queueInMainThread([self = Ref<Popup>(this)] { static_cast<KBPopup*>(self.data())->buildDragButton(); });
+        });
+        btn->setScaleMultiplier(1.04f);
+        m_dragNode = btn;
+        m_mainLayer->addChildAtPosition(btn, Anchor::Bottom, ccp(56.f, 24.f));
     }
 
     void buildRows() {
@@ -727,9 +747,9 @@ protected:
         m_mainLayer->addChildAtPosition(m_scroll, Anchor::Center, ccp(0.f, -10.f));
 
         // bottom row: keyboard button, hint, reset
-        m_status = Label::create("Tap Edit, then press a key", "bigFont.fnt");
-        fitLabel(m_status, 0.28f, 90.f);
-        m_mainLayer->addChildAtPosition(m_status, Anchor::Bottom, ccp(62.f, 24.f));
+        m_status = Label::create("", "bigFont.fnt");
+        m_status->setVisible(false); // hints are not shown any more; the place is used by the Drag button
+        m_mainLayer->addChild(m_status);
 
         auto resetBtn = Button::createWithNode(
             ButtonSprite::create("Reset All", "goldFont.fnt", "GJ_button_06.png", 0.5f),
@@ -738,6 +758,7 @@ protected:
         m_mainLayer->addChildAtPosition(resetBtn, Anchor::Bottom, ccp(168.f, 24.f));
         this->buildKbButton();
         this->buildOvButton();
+        this->buildDragButton();
         g_kbChanged = [self = WeakRef<Popup>(this)] {
             queueInMainThread([self] {
                 if (auto popup = self.lock()) static_cast<KBPopup*>(popup.data())->buildKbButton();
@@ -825,6 +846,7 @@ static void saveMainPos() {
     auto mod = Mod::get();
     mod->setSavedValue<double>("btn-x", g_mainPos.x);
     mod->setSavedValue<double>("btn-y", g_mainPos.y);
+    (void)mod->saveData();
 }
 
 static int buttonAt(CCTouch* touch) {
@@ -949,7 +971,6 @@ class $modify(KKTouchOverlays, CCTouchDispatcher) {
                         g_ovIndex = oi;
                         g_ovDragging = false;
                         g_ovCancelled = false;
-                        g_ovBegin = std::chrono::steady_clock::now();
                         g_ovDragStart = touch->getLocation();
                         g_ovPosStart = ccp(g_ovs[oi].def.x, g_ovs[oi].def.y);
                         consumed.push_back(touch);
@@ -962,20 +983,8 @@ class $modify(KKTouchOverlays, CCTouchDispatcher) {
                     if (type == 1) {
                         auto loc = touch->getLocation();
                         if (!g_ovDragging && !g_ovCancelled && ccpDistance(loc, g_ovDragStart) > 10.f) {
-                            if (!Mod::get()->getSettingValue<bool>("hold-to-move")) {
-                                g_ovDragging = true;
-                            } else {
-                                auto held = std::chrono::duration<float>(
-                                    std::chrono::steady_clock::now() - g_ovBegin).count();
-                                if (held >= 0.5f && valid) {
-                                    // held long enough: start moving from here, without a jump
-                                    g_ovDragging = true;
-                                    g_ovDragStart = loc;
-                                    g_ovPosStart = ccp(g_ovs[g_ovIndex].def.x, g_ovs[g_ovIndex].def.y);
-                                } else {
-                                    g_ovCancelled = true; // swiped without holding: nothing happens
-                                }
-                            }
+                            if (g_ovDragOn) g_ovDragging = true;
+                            else g_ovCancelled = true; // dragging is off: a swipe does nothing
                         }
                         if (g_ovDragging && valid) {
                             auto pos = g_ovPosStart + (loc - g_ovDragStart);

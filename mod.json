@@ -45,12 +45,6 @@
 			},
 			"description": "Size of the floating buttons."
 		},
-		"hold-to-move": {
-			"type": "bool",
-			"name": "Hold Overlay to Move",
-			"description": "Overlay buttons can only be moved after you hold them for half a second, then drag. A quick swipe does nothing.",
-			"default": false
-		},
 		"button-opacity": {
 			"type": "float",
 			"name": "Button Opacity (%)",
