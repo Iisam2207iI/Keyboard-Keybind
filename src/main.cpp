@@ -35,6 +35,11 @@ static bool g_kbOn = false;                           // the phone keyboard is o
 static std::function<void(enumKeyCodes)> g_capture;   // set while the list waits for a key
 static CCSprite* g_listBtn = nullptr;
 static bool g_inLevel = false;
+static bool g_paused = false; // pause menu open: buttons are shown again
+
+static bool hiddenByLevel() {
+    return g_inLevel && !g_paused && Mod::get()->getSettingValue<bool>("hide-in-level");
+}
 static bool g_hadDelegate = false;
 static int g_touchId = -1;
 static int g_touchBtn = 0; // 1 = keyboard button, 2 = list button
@@ -261,7 +266,7 @@ static void createOverlay(OverlayDef const& def) {
 static void refreshOverlays() {
     auto mod = Mod::get();
     bool show = mod->getSettingValue<bool>("show-button") &&
-                !(g_inLevel && mod->getSettingValue<bool>("hide-in-level")) && !g_ovHidden;
+                !hiddenByLevel() && !g_ovHidden;
     auto win = CCDirector::sharedDirector()->getWinSize();
     float size = static_cast<float>(mod->getSettingValue<double>("button-size"));
     float scale = size / OV_SIZE;
@@ -787,7 +792,7 @@ static void applyButtons() {
     if (!g_listBtn) return;
     auto mod = Mod::get();
     bool show = mod->getSettingValue<bool>("show-button") &&
-                !(g_inLevel && mod->getSettingValue<bool>("hide-in-level"));
+                !hiddenByLevel();
     g_listBtn->setVisible(show);
 
     auto win = CCDirector::sharedDirector()->getWinSize();
@@ -896,6 +901,15 @@ class $modify(KKScheduler, CCScheduler) {
         bool inLevel = PlayLayer::get() != nullptr || LevelEditorLayer::get() != nullptr;
         bool changed = inLevel != g_inLevel;
         g_inLevel = inLevel;
+
+        bool paused = false;
+        if (inLevel) {
+            auto scene = CCDirector::sharedDirector()->getRunningScene();
+            paused = scene && (scene->getChildByType<PauseLayer>(0) != nullptr ||
+                               scene->getChildByType<EditorPauseLayer>(0) != nullptr);
+        }
+        if (paused != g_paused) changed = true;
+        g_paused = paused;
 
         // a text field of the game took the keyboard over: our keyboard is gone
         bool hasDelegate = imeHasDelegate();
