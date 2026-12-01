@@ -200,6 +200,8 @@ static bool g_ovHidden = false; // all overlays hidden at once
 static int g_ovTouchId = -1;
 static int g_ovIndex = -1;
 static bool g_ovDragging = false;
+static bool g_ovCancelled = false; // moved too early with "hold to move": neither tap nor move
+static std::chrono::steady_clock::time_point g_ovBegin;
 static CCPoint g_ovDragStart;
 static CCPoint g_ovPosStart;
 
@@ -946,6 +948,8 @@ class $modify(KKTouchOverlays, CCTouchDispatcher) {
                         g_ovTouchId = touch->getID();
                         g_ovIndex = oi;
                         g_ovDragging = false;
+                        g_ovCancelled = false;
+                        g_ovBegin = std::chrono::steady_clock::now();
                         g_ovDragStart = touch->getLocation();
                         g_ovPosStart = ccp(g_ovs[oi].def.x, g_ovs[oi].def.y);
                         consumed.push_back(touch);
@@ -957,7 +961,22 @@ class $modify(KKTouchOverlays, CCTouchDispatcher) {
                     bool valid = g_ovIndex >= 0 && g_ovIndex < static_cast<int>(g_ovs.size());
                     if (type == 1) {
                         auto loc = touch->getLocation();
-                        if (!g_ovDragging && ccpDistance(loc, g_ovDragStart) > 10.f) g_ovDragging = true;
+                        if (!g_ovDragging && !g_ovCancelled && ccpDistance(loc, g_ovDragStart) > 10.f) {
+                            if (!Mod::get()->getSettingValue<bool>("hold-to-move")) {
+                                g_ovDragging = true;
+                            } else {
+                                auto held = std::chrono::duration<float>(
+                                    std::chrono::steady_clock::now() - g_ovBegin).count();
+                                if (held >= 0.5f && valid) {
+                                    // held long enough: start moving from here, without a jump
+                                    g_ovDragging = true;
+                                    g_ovDragStart = loc;
+                                    g_ovPosStart = ccp(g_ovs[g_ovIndex].def.x, g_ovs[g_ovIndex].def.y);
+                                } else {
+                                    g_ovCancelled = true; // swiped without holding: nothing happens
+                                }
+                            }
+                        }
                         if (g_ovDragging && valid) {
                             auto pos = g_ovPosStart + (loc - g_ovDragStart);
                             g_ovs[g_ovIndex].def.x = pos.x;
@@ -966,11 +985,12 @@ class $modify(KKTouchOverlays, CCTouchDispatcher) {
                         }
                     } else {
                         int index = g_ovIndex;
-                        bool tap = type == 2 && !g_ovDragging;
+                        bool tap = type == 2 && !g_ovDragging && !g_ovCancelled;
                         bool moved = g_ovDragging;
                         g_ovTouchId = -1;
                         g_ovIndex = -1;
                         g_ovDragging = false;
+                        g_ovCancelled = false;
                         refreshOverlays();
                         if (moved) saveOverlays();
                         if (tap) pressOverlay(index);
