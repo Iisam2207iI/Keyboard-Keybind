@@ -953,10 +953,10 @@ class $modify(KKScheduler, CCScheduler) {
 // they get the touches FIRST (the main button below gets them last).
 class $modify(KKTouchOverlays, CCTouchDispatcher) {
     static void onModify(auto& self) {
-        // the smallest possible number = runs before every other mod's touch hook,
-        // even those that also ask for Priority::First
+        // almost the smallest number: before other mods, but AFTER zCb Live, so a
+        // touch on the zCb menu goes to the menu and not to an overlay behind it
         (void)self.setHookPriority("cocos2d::CCTouchDispatcher::touches",
-                                   static_cast<int32_t>(std::numeric_limits<int32_t>::min()));
+                                   static_cast<int32_t>(std::numeric_limits<int32_t>::min()) + 1000);
     }
 
     void touches(CCSet* set, CCEvent* event, unsigned int type) {
