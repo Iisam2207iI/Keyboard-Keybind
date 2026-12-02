@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <cstdlib>
 #include <functional>
 #include <string>
@@ -952,7 +953,10 @@ class $modify(KKScheduler, CCScheduler) {
 // they get the touches FIRST (the main button below gets them last).
 class $modify(KKTouchOverlays, CCTouchDispatcher) {
     static void onModify(auto& self) {
-        (void)self.setHookPriority("cocos2d::CCTouchDispatcher::touches", Priority::First);
+        // the smallest possible number = runs before every other mod's touch hook,
+        // even those that also ask for Priority::First
+        (void)self.setHookPriority("cocos2d::CCTouchDispatcher::touches",
+                                   static_cast<int32_t>(std::numeric_limits<int32_t>::min()));
     }
 
     void touches(CCSet* set, CCEvent* event, unsigned int type) {
