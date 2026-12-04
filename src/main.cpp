@@ -108,6 +108,16 @@ static enumKeyCodes keyForChar(char c) {
 
 static void setKeyboard(bool on);
 
+// name of a key for a custom overlay (a letter, a number or a sign)
+static std::string keyLabel(enumKeyCodes key) {
+    if (key == KEY_Space) return "Space";
+    if (key == KEY_Tab) return "Tab";
+    for (char c : std::string("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,.-=;'/[]\\`")) {
+        if (keyForChar(c) == key) return std::string(1, c);
+    }
+    return "Key";
+}
+
 static void handleKey(enumKeyCodes key) {
     if (key == KEY_None) return;
     // Enter (the check mark of the phone keyboard) closes the keyboard
@@ -211,7 +221,12 @@ static constexpr ccColor3B OV_BORDER = {120, 200, 255};
 static constexpr ccColor3B OV_BG = {24, 28, 44};
 static constexpr ccColor3B OV_TEXT = {235, 238, 245};
 
+// "custom key" overlays (modID "@key"): they press any key, also for mods that
+// have no Geode keybind setting (QOLMod...). The key is stored as a number.
+static constexpr char const* CUSTOM_ID = "@key";
+
 static std::string overlayText(OverlayDef const& def) {
+    if (def.modID == CUSTOM_ID) return keyLabel(static_cast<enumKeyCodes>(std::atoi(def.key.c_str())));
     auto mod = Loader::get()->getLoadedMod(def.modID);
     if (!mod) return "?";
     auto binds = mod->getSettingValue<std::vector<Keybind>>(def.key);
@@ -367,6 +382,10 @@ static int overlayAt(CCTouch* touch) {
 
 static void pressOverlay(int index) {
     if (index < 0 || index >= static_cast<int>(g_ovs.size())) return;
+    if (g_ovs[index].def.modID == CUSTOM_ID) {
+        tapKey(static_cast<enumKeyCodes>(std::atoi(g_ovs[index].def.key.c_str())));
+        return;
+    }
     auto mod = Loader::get()->getLoadedMod(g_ovs[index].def.modID);
     if (!mod) return;
     auto binds = mod->getSettingValue<std::vector<Keybind>>(g_ovs[index].def.key);
@@ -647,6 +666,35 @@ protected:
         m_mainLayer->addChildAtPosition(btn, Anchor::Bottom, ccp(56.f, 24.f));
     }
 
+    // "+ Key": the next key of the phone keyboard becomes an overlay button that
+    // presses that key (press the same key again to remove it)
+    void buildCustomKeyButton() {
+        auto btn = Button::createWithNode(
+            ButtonSprite::create("+ Key", "goldFont.fnt", "GJ_button_02.png", 0.5f),
+            [this](Button*) {
+                Notification::create("Press a key on the keyboard (again = remove)",
+                                     NotificationIcon::None, 2.5f)->show();
+                g_capture = [](enumKeyCodes key) {
+                    if (key == KEY_None || key == KEY_Backspace) return;
+                    std::string id = std::to_string(static_cast<int>(key));
+                    int idx = overlayIndex(CUSTOM_ID, id);
+                    if (idx >= 0) {
+                        removeOverlay(idx);
+                        Notification::create("Key overlay removed: " + keyLabel(key),
+                                             NotificationIcon::None, 1.5f)->show();
+                    } else {
+                        addOverlay(CUSTOM_ID, id);
+                        Notification::create("Key overlay added: " + keyLabel(key),
+                                             NotificationIcon::None, 1.5f)->show();
+                    }
+                };
+                if (!g_kbOn) setKeyboard(true);
+            }
+        );
+        btn->setScaleMultiplier(1.04f);
+        m_mainLayer->addChildAtPosition(btn, Anchor::Top, ccp(-168.f, -17.f));
+    }
+
     void buildRows() {
         for (auto& e : m_entries) e.value = nullptr;
         auto content = m_scroll->m_contentLayer;
@@ -760,6 +808,7 @@ protected:
         this->buildKbButton();
         this->buildOvButton();
         this->buildDragButton();
+        this->buildCustomKeyButton();
         g_kbChanged = [self = WeakRef<Popup>(this)] {
             queueInMainThread([self] {
                 if (auto popup = self.lock()) static_cast<KBPopup*>(popup.data())->buildKbButton();
