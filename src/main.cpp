@@ -23,6 +23,7 @@
 #include <limits>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -380,16 +381,135 @@ static int overlayAt(CCTouch* touch) {
     return -1;
 }
 
-static void pressOverlay(int index) {
-    if (index < 0 || index >= static_cast<int>(g_ovs.size())) return;
-    if (g_ovs[index].def.modID == CUSTOM_ID) {
-        tapKey(static_cast<enumKeyCodes>(std::atoi(g_ovs[index].def.key.c_str())));
-        return;
+// ---------------------------------------------------------------------------
+// overlay modes: what an overlay does while the finger stays on it
+//   0 = tap (a short press), 1 = hold (the key stays down), 2 = spam (the key is
+//   pressed again and again). Saved per keybind, also for "+ Key" overlays.
+// ---------------------------------------------------------------------------
+static std::map<std::string, int> g_modes;
+static bool g_modesLoaded = false;
+
+static std::string modeID(std::string const& modID, std::string const& key) {
+    return modID + "\t" + key;
+}
+
+static void saveModes() {
+    std::string out;
+    for (auto const& [id, mode] : g_modes) {
+        if (mode != 0) out += id + "\t" + std::to_string(mode) + "\n";
     }
-    auto mod = Loader::get()->getLoadedMod(g_ovs[index].def.modID);
-    if (!mod) return;
-    auto binds = mod->getSettingValue<std::vector<Keybind>>(g_ovs[index].def.key);
-    if (!binds.empty()) tapKey(binds[0].key, binds[0].modifiers);
+    Mod::get()->setSavedValue<std::string>("overlay-modes", out);
+    (void)Mod::get()->saveData();
+}
+
+static void loadModes() {
+    if (g_modesLoaded) return;
+    g_modesLoaded = true;
+    auto data = Mod::get()->getSavedValue<std::string>("overlay-modes");
+    size_t pos = 0;
+    while (pos < data.size()) {
+        size_t end = data.find('\n', pos);
+        if (end == std::string::npos) end = data.size();
+        std::string line = data.substr(pos, end - pos);
+        pos = end + 1;
+
+        // modID \t key \t mode
+        size_t last = line.rfind('\t');
+        if (last == std::string::npos || last == 0) continue;
+        int mode = std::atoi(line.c_str() + last + 1);
+        if (mode < 1 || mode > 2) continue;
+        g_modes[line.substr(0, last)] = mode;
+    }
+}
+
+static int overlayMode(std::string const& modID, std::string const& key) {
+    loadModes();
+    auto it = g_modes.find(modeID(modID, key));
+    return it == g_modes.end() ? 0 : it->second;
+}
+
+static void setOverlayMode(std::string const& modID, std::string const& key, int mode) {
+    loadModes();
+    if (mode == 0) g_modes.erase(modeID(modID, key));
+    else g_modes[modeID(modID, key)] = mode;
+    saveModes();
+}
+
+// the key (and modifiers) an overlay presses; false if it has none
+static bool overlayKey(int index, enumKeyCodes& key, KeyboardModifier& mods) {
+    if (index < 0 || index >= static_cast<int>(g_ovs.size())) return false;
+    auto const& def = g_ovs[index].def;
+    if (def.modID == CUSTOM_ID) {
+        key = static_cast<enumKeyCodes>(std::atoi(def.key.c_str()));
+        mods = KeyboardModifier::None;
+        return key != KEY_None;
+    }
+    auto mod = Loader::get()->getLoadedMod(def.modID);
+    if (!mod) return false;
+    auto binds = mod->getSettingValue<std::vector<Keybind>>(def.key);
+    if (binds.empty()) return false;
+    key = binds[0].key;
+    mods = binds[0].modifiers;
+    return true;
+}
+
+static void pressOverlay(int index) {
+    enumKeyCodes key = KEY_None;
+    KeyboardModifier mods = KeyboardModifier::None;
+    if (overlayKey(index, key, mods)) tapKey(key, mods);
+}
+
+// hold mode: real key down while the finger is on the overlay, key up when it lifts
+static bool g_holdOn = false;
+static enumKeyCodes g_holdKey = KEY_None;
+static KeyboardModifier g_holdMods = KeyboardModifier::None;
+
+// spam mode: press + release over and over while the finger is on the overlay
+static bool g_spamOn = false;
+static bool g_spamDown = false;
+static float g_spamTimer = 0.f;
+static enumKeyCodes g_spamKey = KEY_None;
+static KeyboardModifier g_spamMods = KeyboardModifier::None;
+
+static float spamHalfPeriod() {
+    double rate = std::clamp(Mod::get()->getSettingValue<double>("spam-rate"), 2.0, 30.0);
+    return static_cast<float>(0.5 / rate); // time the key stays down / up
+}
+
+static void startHold(int index) {
+    enumKeyCodes key = KEY_None;
+    KeyboardModifier mods = KeyboardModifier::None;
+    if (!overlayKey(index, key, mods)) return;
+    g_holdOn = true;
+    g_holdKey = key;
+    g_holdMods = mods;
+    postKey(key, KeyboardInputData::Action::Press, mods);
+}
+
+static void startSpam(int index) {
+    enumKeyCodes key = KEY_None;
+    KeyboardModifier mods = KeyboardModifier::None;
+    if (!overlayKey(index, key, mods)) return;
+    g_spamOn = true;
+    g_spamKey = key;
+    g_spamMods = mods;
+    g_spamTimer = 0.f;
+    g_spamDown = true;
+    postKey(key, KeyboardInputData::Action::Press, mods);
+}
+
+static void stopOverlayKeys() {
+    if (g_holdOn) {
+        g_holdOn = false;
+        postKey(g_holdKey, KeyboardInputData::Action::Release, g_holdMods);
+    }
+    if (g_spamOn) {
+        g_spamOn = false;
+        if (g_spamDown) {
+            g_spamDown = false;
+            postKey(g_spamKey, KeyboardInputData::Action::Release, g_spamMods);
+        }
+    }
 }
 
 class KBPopup : public Popup {
@@ -465,6 +585,42 @@ protected:
             popup->buildRows();
             popup->m_scroll->m_contentLayer->setPositionY(y);
         });
+    }
+
+    // rebuild the rows and stay at the same scroll place
+    void rebuildKeepScroll() {
+        queueInMainThread([self = Ref<Popup>(this)] {
+            auto popup = static_cast<KBPopup*>(self.data());
+            float y = popup->m_scroll->m_contentLayer->getPositionY();
+            popup->buildRows();
+            popup->m_scroll->m_contentLayer->setPositionY(y);
+        });
+    }
+
+    // Hold / Spam: pressing the active one again goes back to a normal tap
+    void toggleMode(std::string const& modID, std::string const& key, int target) {
+        g_capture = nullptr;
+        int next = overlayMode(modID, key) == target ? 0 : target;
+        setOverlayMode(modID, key, next);
+        this->rebuildKeepScroll();
+    }
+
+    // the two buttons of a row: Hold (key stays down while the overlay is held)
+    // and Spam (key is pressed again and again while the overlay is held)
+    void addModeButtons(CCNode* content, float y, std::string const& modID, std::string const& key) {
+        int mode = overlayMode(modID, key);
+        auto make = [&](char const* text, int target, float x) {
+            bool on = mode == target;
+            auto btn = Button::createWithNode(
+                ButtonSprite::create(text, "goldFont.fnt", on ? "GJ_button_01.png" : "GJ_button_04.png", 0.32f),
+                [this, modID, key, target](Button*) { this->toggleMode(modID, key, target); }
+            );
+            btn->setScaleMultiplier(1.04f);
+            btn->setPosition({x, y});
+            content->addChild(btn);
+        };
+        make("Hold", 1, 117.f);
+        make("Spam", 2, 150.f);
     }
 
     void clearKey(size_t i) {
@@ -704,10 +860,18 @@ protected:
         for (size_t i = 0; i < m_entries.size(); i++) {
             if (inTab(m_entries[i])) shown.push_back(i);
         }
-        float contentH = std::max(H, ROW * static_cast<float>(shown.size()));
+        // "+ Key" overlays have no keybind setting, so they get their own rows (All tab)
+        std::vector<std::string> customKeys;
+        if (m_tab.empty()) {
+            for (auto const& o : g_ovs) {
+                if (o.def.modID == CUSTOM_ID) customKeys.push_back(o.def.key);
+            }
+        }
+
+        float contentH = std::max(H, ROW * static_cast<float>(shown.size() + customKeys.size()));
         content->setContentSize({W, contentH});
 
-        if (shown.empty()) {
+        if (shown.empty() && customKeys.empty()) {
             auto none = Label::create("No keybinds found", "bigFont.fnt");
             none->setScale(0.45f);
             none->setPosition({W / 2.f, contentH - 30.f});
@@ -723,13 +887,13 @@ protected:
             modName->setColor({160, 170, 190});
             modName->setAnchorPoint({0.f, 0.5f});
             modName->setPosition({8.f, y + 10.f});
-            fitLabel(modName, 0.28f, 155.f);
+            fitLabel(modName, 0.28f, 98.f);
             content->addChild(modName);
 
             auto title = Label::create(e.title, "bigFont.fnt");
             title->setAnchorPoint({0.f, 0.5f});
             title->setPosition({8.f, y - 7.f});
-            fitLabel(title, 0.4f, 155.f);
+            fitLabel(title, 0.4f, 98.f);
             content->addChild(title);
 
             e.value = Label::create(bindText(e.mod, e.key), "bigFont.fnt");
@@ -753,6 +917,8 @@ protected:
             overlayBtn->setPosition({260.f, y});
             content->addChild(overlayBtn);
 
+            this->addModeButtons(content, y, std::string(e.mod->getID()), e.key);
+
             editBtn->setPosition({328.f, y});
             content->addChild(editBtn);
 
@@ -762,6 +928,46 @@ protected:
             );
             clearBtn->setPosition({369.f, y});
             content->addChild(clearBtn);
+        }
+
+        for (size_t k = 0; k < customKeys.size(); k++) {
+            std::string keyID = customKeys[k];
+            std::string keyName = keyLabel(static_cast<enumKeyCodes>(std::atoi(keyID.c_str())));
+            float y = contentH - ROW / 2.f - ROW * static_cast<float>(shown.size() + k);
+
+            auto modName = Label::create("Custom key", "bigFont.fnt");
+            modName->setColor({160, 170, 190});
+            modName->setAnchorPoint({0.f, 0.5f});
+            modName->setPosition({8.f, y + 10.f});
+            fitLabel(modName, 0.28f, 98.f);
+            content->addChild(modName);
+
+            auto title = Label::create("Key " + keyName, "bigFont.fnt");
+            title->setAnchorPoint({0.f, 0.5f});
+            title->setPosition({8.f, y - 7.f});
+            fitLabel(title, 0.4f, 98.f);
+            content->addChild(title);
+
+            auto value = Label::create(keyName, "bigFont.fnt");
+            value->setColor({255, 220, 90});
+            value->setAnchorPoint({0.f, 0.5f});
+            value->setPosition({168.f, y});
+            fitLabel(value, 0.38f, 62.f);
+            content->addChild(value);
+
+            this->addModeButtons(content, y, CUSTOM_ID, keyID);
+
+            auto removeBtn = Button::createWithNode(
+                ButtonSprite::create("Remove", "goldFont.fnt", "GJ_button_04.png", 0.45f),
+                [this, keyID](Button*) {
+                    g_capture = nullptr;
+                    removeOverlay(overlayIndex(CUSTOM_ID, keyID));
+                    this->rebuildKeepScroll();
+                }
+            );
+            removeBtn->setScaleMultiplier(1.04f);
+            removeBtn->setPosition({260.f, y});
+            content->addChild(removeBtn);
         }
         m_scroll->scrollToTop();
 
@@ -969,6 +1175,21 @@ class $modify(KKScheduler, CCScheduler) {
     void update(float dt) {
         CCScheduler::update(dt);
 
+        // never leave a key stuck down if the touch is gone
+        if ((g_holdOn || g_spamOn) && g_ovTouchId == -1) stopOverlayKeys();
+
+        // spam mode: alternate key down / key up
+        if (g_spamOn) {
+            g_spamTimer += dt;
+            if (g_spamTimer >= spamHalfPeriod()) {
+                g_spamTimer = 0.f;
+                g_spamDown = !g_spamDown;
+                postKey(g_spamKey,
+                        g_spamDown ? KeyboardInputData::Action::Press : KeyboardInputData::Action::Release,
+                        g_spamMods);
+            }
+        }
+
         static int frames = 0;
         if (++frames % 6 != 0 || !g_listBtn) return;
 
@@ -1028,16 +1249,25 @@ class $modify(KKTouchOverlays, CCTouchDispatcher) {
                         g_ovPosStart = ccp(g_ovs[oi].def.x, g_ovs[oi].def.y);
                         consumed.push_back(touch);
                         refreshOverlays();
+
+                        // hold / spam start as soon as the finger touches the overlay
+                        int mode = overlayMode(g_ovs[oi].def.modID, g_ovs[oi].def.key);
+                        if (mode == 1) startHold(oi);
+                        else if (mode == 2) startSpam(oi);
                         continue;
                     }
                 } else if (g_ovTouchId != -1 && touch->getID() == g_ovTouchId) {
                     consumed.push_back(touch);
                     bool valid = g_ovIndex >= 0 && g_ovIndex < static_cast<int>(g_ovs.size());
+                    int mode = valid ? overlayMode(g_ovs[g_ovIndex].def.modID, g_ovs[g_ovIndex].def.key) : 0;
                     if (type == 1) {
                         auto loc = touch->getLocation();
-                        if (!g_ovDragging && !g_ovCancelled && ccpDistance(loc, g_ovDragStart) > 10.f) {
+                        // hold / spam need a bigger move, so a shaky finger does not let go
+                        float threshold = mode != 0 ? 40.f : 10.f;
+                        if (!g_ovDragging && !g_ovCancelled && ccpDistance(loc, g_ovDragStart) > threshold) {
                             if (g_ovDragOn) g_ovDragging = true;
                             else g_ovCancelled = true; // dragging is off: a swipe does nothing
+                            stopOverlayKeys(); // moving the overlay / swiping lets go of the key
                         }
                         if (g_ovDragging && valid) {
                             auto pos = g_ovPosStart + (loc - g_ovDragStart);
@@ -1047,12 +1277,13 @@ class $modify(KKTouchOverlays, CCTouchDispatcher) {
                         }
                     } else {
                         int index = g_ovIndex;
-                        bool tap = type == 2 && !g_ovDragging && !g_ovCancelled;
+                        bool tap = type == 2 && !g_ovDragging && !g_ovCancelled && mode == 0;
                         bool moved = g_ovDragging;
                         g_ovTouchId = -1;
                         g_ovIndex = -1;
                         g_ovDragging = false;
                         g_ovCancelled = false;
+                        stopOverlayKeys(); // finger lifted: key up / stop spamming
                         refreshOverlays();
                         if (moved) saveOverlays();
                         if (tap) pressOverlay(index);
