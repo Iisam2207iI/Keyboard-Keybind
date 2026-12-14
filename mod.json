@@ -6,7 +6,7 @@
 	},
 	"id": "gdmilkyreal.keyboard-keybind",
 	"name": "Keyboard Keybind",
-	"version": "v1.0.0",
+	"version": "v1.1.0",
 	"developer": "GDMilkyReal",
 	"description": "Use your phone's on-screen keyboard to trigger the keybinds of every mod, and change all of those keybinds from one single place.",
 	"tags": [
@@ -51,6 +51,18 @@
 			"default": 60,
 			"min": 10,
 			"max": 100,
+			"control": {
+				"slider": true,
+				"input": true
+			}
+		},
+		"spam-rate": {
+			"type": "float",
+			"name": "Spam Speed (presses/sec)",
+			"description": "How fast the Spam button of an overlay presses its key while you keep your finger on it.",
+			"default": 15,
+			"min": 2,
+			"max": 30,
 			"control": {
 				"slider": true,
 				"input": true
